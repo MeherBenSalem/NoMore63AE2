@@ -615,6 +615,11 @@ final class QuestPanel {
         m.add(Component.translatable("corerpg_quests.gui.move_up"), "arrow_left", () -> EditorActions.reorder(object.id(), index - 1)).disabled(index <= 0);
         m.add(Component.translatable("corerpg_quests.gui.move_down"), "arrow_right", () -> EditorActions.reorder(object.id(), index + 1)).disabled(index >= size - 1);
         m.add(Component.translatable("corerpg_quests.gui.copy_id"), "copy", () -> screen.mc().keyboardHandler.setClipboard(object.id()));
+        // Copy the whole task or reward, to paste it into several selected quests on the canvas.
+        m.add(Component.translatable("corerpg_quests.gui.copy"), "copy", () -> {
+            EditorActions.copyObject(object);
+            Minecraft.getInstance().gui.setOverlayMessage(Component.translatable("corerpg_quests.gui.copied_object"), false);
+        });
         m.separator();
         m.add(Component.translatable("corerpg_quests.gui.delete"), "delete", () -> screen.confirmDelete(object)).danger();
         Minecraft mc = screen.mc();

@@ -40,7 +40,8 @@ stage and custom. Rewards can be per player or per team, auto-claimed (normally,
 of "claim all". Reward tables can become **loot crates** that monsters, animals and bosses drop.
 
 **Editor** (for operators, in game): right-click to add quests, links and images; drag to move (snapped to the grid);
-shift-click or shift-drag to select; ctrl-click to link dependencies; copy and paste between chapters. Every field of
+shift-click or shift-drag to select; ctrl-click to link dependencies; copy and paste between chapters; copy a task
+or reward and paste it into every selected quest at once (with an undo for the last bulk paste). Every field of
 every task and reward is editable in a property editor generated from the object's schema. There is a text editor
 with formatting buttons and a live preview, a reward table editor, chapter and group management, and
 complete/reset buttons for testing.

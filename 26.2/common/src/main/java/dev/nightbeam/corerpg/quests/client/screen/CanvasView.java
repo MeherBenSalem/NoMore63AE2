@@ -911,6 +911,64 @@ final class CanvasView {
         }, Component.translatable("corerpg_quests.gui.delete_selected", ids.size()), Component.translatable("corerpg_quests.gui.cannot_undo")));
     }
 
+    private List<Quest> selectedQuests() {
+        List<Quest> quests = new ArrayList<>();
+        for (String id : selection) {
+            if (screen.book().get(id) instanceof Quest q) {
+                quests.add(q);
+            }
+        }
+        return quests;
+    }
+
+    /** "Paste task/reward into N quests" when a task or reward was copied, and "Undo last bulk paste". */
+    private void addBulkPaste(ContextMenu m) {
+        EditorActions.CopiedObject copied = EditorActions.copiedObject();
+        List<Quest> targets = selectedQuests();
+        if (copied != null && !targets.isEmpty()) {
+            String key = copied.kind() == ObjectKind.TASK ? "corerpg_quests.gui.paste_task_into" : "corerpg_quests.gui.paste_reward_into";
+            m.add(Component.translatable(key, targets.size()), "copy", () -> confirmBulkPaste(copied, targets));
+        }
+        int undo = EditorActions.lastBulkPasteCount();
+        if (undo > 0) {
+            m.add(Component.translatable("corerpg_quests.gui.undo_bulk_paste", undo), "back", () -> confirmUndoBulkPaste(undo));
+        }
+    }
+
+    private void confirmBulkPaste(EditorActions.CopiedObject copied, List<Quest> targets) {
+        boolean task = copied.kind() == ObjectKind.TASK;
+        int completed = 0;
+        QuestLogic logic = screen.logic();
+        for (Quest q : targets) {
+            if (logic.isCompleted(q)) {
+                completed++;
+            }
+        }
+        Component title = Component.translatable(task ? "corerpg_quests.gui.paste_task_confirm" : "corerpg_quests.gui.paste_reward_confirm", targets.size());
+        Component detail = !task && completed > 0
+                ? Component.translatable("corerpg_quests.gui.paste_reward_completed_warning", completed)
+                : Component.translatable("corerpg_quests.gui.paste_undo_hint");
+        List<String> ids = new ArrayList<>();
+        targets.forEach(q -> ids.add(q.id()));
+        Minecraft mc = screen.mc();
+        mc.gui.setScreen(new ConfirmScreen(yes -> {
+            if (yes) {
+                EditorActions.pasteInto(copied, ids);
+            }
+            mc.gui.setScreen(screen);
+        }, title, detail));
+    }
+
+    private void confirmUndoBulkPaste(int count) {
+        Minecraft mc = screen.mc();
+        mc.gui.setScreen(new ConfirmScreen(yes -> {
+            if (yes) {
+                EditorActions.undoLastBulkPaste();
+            }
+            mc.gui.setScreen(screen);
+        }, Component.translatable("corerpg_quests.gui.undo_bulk_paste_confirm", count), Component.translatable("corerpg_quests.gui.cannot_undo")));
+    }
+
     private void copySelection() {
         if (selection.isEmpty()) {
             return;
@@ -1049,6 +1107,7 @@ final class CanvasView {
                 }
                 m.separator();
                 m.add(Component.translatable("corerpg_quests.gui.copy"), "copy", this::copySelection);
+                addBulkPaste(m);
                 m.add(Component.translatable("corerpg_quests.gui.copy_id"), "copy", () -> mc.keyboardHandler.setClipboard(q.id()));
                 m.add(Component.translatable("corerpg_quests.gui.complete_for_team"), "check", () -> EditorActions.changeProgress(q.id(), true));
                 m.add(Component.translatable("corerpg_quests.gui.reset_for_team"), "back", () -> EditorActions.changeProgress(q.id(), false));
@@ -1110,6 +1169,7 @@ final class CanvasView {
         if (clipboardHasQuests()) {
             m.add(Component.translatable("corerpg_quests.gui.paste"), "copy", () -> paste(x, y));
         }
+        addBulkPaste(m);
         m.separator();
         m.add(Component.translatable("corerpg_quests.gui.edit_chapter"), "settings", () -> mc.gui.setScreen(new PropertyEditorScreen(screen, chapter)));
         return m;

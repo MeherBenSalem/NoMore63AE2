@@ -273,4 +273,63 @@ class BookEditsTest extends McTest {
         assertEquals(12, ((ItemReward) book.reward("a_reward")).count);
         assertTrue(((ItemReward) book.reward("a_reward")).item.is(net.minecraft.world.item.Items.EMERALD));
     }
+
+    @Test
+    void pasteIntoAddsOneCopyToEveryQuest() {
+        JsonObject template = book.task("a_task").propsToJson(ctx);
+        template.remove("id");
+        JsonObject op = BookEdits.pasteInto(ObjectKind.TASK, template, List.of("a", "b"), List.of("bulk1", "bulk2"));
+        applyBoth(op);
+        assertEquals(2, a.tasks.size());
+        assertEquals(2, b.tasks.size());
+        assertEquals("bulk1", a.tasks.get(a.tasks.size() - 1).id(), "free ids from the editor are kept");
+        assertSame(b, book.task("bulk2").quest);
+        assertTrue(book.task("bulk2") instanceof CheckmarkTask);
+    }
+
+    @Test
+    void pasteIntoGivesFreshIdsWhenTakenOrRepeated() {
+        JsonObject template = book.reward("a_reward").propsToJson(ctx);
+        template.remove("id");
+        JsonObject op = BookEdits.pasteInto(ObjectKind.REWARD, template, List.of("a", "b"), List.of("a_task", "a_task"));
+        BookEdits.assignIds(book, op);
+        String first = op.getAsJsonArray("ids").get(0).getAsString();
+        String second = op.getAsJsonArray("ids").get(1).getAsString();
+        assertNotEquals("a_task", first);
+        assertNotEquals(first, second);
+        assertNull(BookEdits.apply(book, op, ctx));
+        assertSame(a, book.reward(first).quest);
+        assertSame(b, book.reward(second).quest);
+        assertTrue(book.reward(second) instanceof ItemReward);
+    }
+
+    @Test
+    void pasteIntoChangesNothingWhenOneTargetIsWrong() {
+        JsonObject template = book.task("a_task").propsToJson(ctx);
+        template.remove("id");
+        int before = book.objectCount();
+        for (List<String> quests : List.of(List.of("a", "missing"), List.of("a", "ch1"), List.of("a", "a"))) {
+            JsonObject op = BookEdits.pasteInto(ObjectKind.TASK, template.deepCopy(), quests, List.of("x1", "x2"));
+            BookEdits.assignIds(book, op);
+            assertNotNull(BookEdits.apply(book, op, ctx), "refused: " + quests);
+            assertEquals(before, book.objectCount(), "a refused paste adds nothing: " + quests);
+            assertEquals(1, a.tasks.size());
+        }
+        JsonObject quest = BookEdits.pasteInto(ObjectKind.QUEST, template, List.of("a"), List.of("x1"));
+        assertNotNull(BookEdits.apply(book, quest, ctx), "only tasks and rewards can be bulk pasted");
+    }
+
+    @Test
+    void deleteManyUndoesABulkPaste() {
+        JsonObject template = book.task("a_task").propsToJson(ctx);
+        template.remove("id");
+        applyBoth(BookEdits.pasteInto(ObjectKind.TASK, template, List.of("a", "b"), List.of("bulk1", "bulk2")));
+        applyBoth(BookEdits.deleteMany(List.of("bulk1", "bulk2", "already_gone")));
+        assertNull(book.task("bulk1"));
+        assertNull(book.task("bulk2"));
+        assertEquals(1, a.tasks.size());
+        assertEquals(1, b.tasks.size());
+        assertNotNull(BookEdits.apply(book, BookEdits.deleteMany(List.of("b_task", "a")), ctx), "quests are not bulk deleted");
+        assertNotNull(book.task("b_task"), "a refused bulk delete removes nothing");
+    }
 }

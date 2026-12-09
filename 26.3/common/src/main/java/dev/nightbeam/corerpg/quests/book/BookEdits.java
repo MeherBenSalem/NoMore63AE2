@@ -12,6 +12,7 @@ import dev.nightbeam.corerpg.quests.util.Ids;
 import dev.nightbeam.corerpg.quests.util.JsonUtil;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -81,6 +82,30 @@ public final class BookEdits {
         return op;
     }
 
+    /**
+     * Adds a copy of one task or reward (the template) to every quest in {@code quests}, all or nothing. {@code ids}
+     * are the ids the editor picked for the copies, one per quest; the server keeps them when they are free and
+     * picks fresh ones otherwise, so every client applies the same ids.
+     */
+    public static JsonObject pasteInto(ObjectKind kind, JsonObject template, List<String> quests, List<String> ids) {
+        JsonObject op = op("paste_into");
+        op.addProperty("kind", kind.getSerializedName());
+        op.add("data", template);
+        op.add("quests", array(quests));
+        op.add("ids", array(ids));
+        return op;
+    }
+
+    /** Deletes several tasks or rewards in one edit (the editor's undo of a bulk paste). */
+    public static JsonObject deleteMany(List<String> ids) {
+        JsonObject op = op("delete_many");
+        op.add("ids", array(ids));
+        return op;
+    }
+
+    /** The most quests one bulk paste may change. */
+    public static final int MAX_PASTE_TARGETS = 1000;
+
     private static JsonObject op(String name) {
         JsonObject op = new JsonObject();
         op.addProperty("op", name);
@@ -102,6 +127,10 @@ public final class BookEdits {
      */
     public static Map<String, String> assignIds(QuestBook book, JsonObject op) {
         Map<String, String> map = new HashMap<>();
+        if ("paste_into".equals(JsonUtil.getString(op, "op", ""))) {
+            assignPasteIds(book, op);
+            return map;
+        }
         if (!"create".equals(JsonUtil.getString(op, "op", "")) || !op.has("data")) {
             return map;
         }
@@ -109,6 +138,25 @@ public final class BookEdits {
         collect(op.getAsJsonObject("data"), book, map, used);
         remap(op.getAsJsonObject("data"), map);
         return map;
+    }
+
+    /** Keeps the editor's ids for a bulk paste when they are valid and free; replaces any others with fresh ids. */
+    private static void assignPasteIds(QuestBook book, JsonObject op) {
+        int count = op.has("quests") && op.get("quests").isJsonArray() ? op.getAsJsonArray("quests").size() : 0;
+        JsonArray given = op.has("ids") && op.get("ids").isJsonArray() ? op.getAsJsonArray("ids") : new JsonArray();
+        Set<String> used = new HashSet<>();
+        JsonArray ids = new JsonArray();
+        for (int i = 0; i < count; i++) {
+            String old = i < given.size() && given.get(i).isJsonPrimitive() ? given.get(i).getAsString() : "";
+            String fresh = old;
+            if (!Ids.isValid(old) || old.equals("new") || book.isIdTaken(old) || !used.add(old)) {
+                do {
+                    fresh = book.newId();
+                } while (!used.add(fresh));
+            }
+            ids.add(fresh);
+        }
+        op.add("ids", ids);
     }
 
     private static void collect(JsonObject obj, QuestBook book, Map<String, String> map, Set<String> used) {
@@ -177,6 +225,8 @@ public final class BookEdits {
                 case "move" -> applyMove(book, op);
                 case "reorder" -> applyReorder(book, op);
                 case "move_to_chapter" -> applyMoveToChapter(book, op);
+                case "paste_into" -> applyPasteInto(book, op, ctx);
+                case "delete_many" -> applyDeleteMany(book, op);
                 case "set_book" -> {
                     book.fromJson(op.getAsJsonObject("data"), ctx);
                     yield null;
@@ -399,6 +449,93 @@ public final class BookEdits {
                 }
                 case null, default -> {
                 }
+            }
+        }
+        return null;
+    }
+
+    private static @Nullable String applyPasteInto(QuestBook book, JsonObject op, JsonCtx ctx) {
+        ObjectKind kind = ObjectKind.byName(JsonUtil.getString(op, "kind", ""));
+        if (kind != ObjectKind.TASK && kind != ObjectKind.REWARD) {
+            return "Only tasks and rewards can be pasted into several quests";
+        }
+        if (!op.has("data") || !op.get("data").isJsonObject() || !op.has("quests") || !op.has("ids")) {
+            return "Nothing to paste";
+        }
+        JsonObject template = op.getAsJsonObject("data");
+        JsonArray questIds = op.getAsJsonArray("quests");
+        JsonArray ids = op.getAsJsonArray("ids");
+        if (questIds.size() == 0 || questIds.size() != ids.size()) {
+            return "Nothing to paste";
+        }
+        if (questIds.size() > MAX_PASTE_TARGETS) {
+            return "Paste into at most " + MAX_PASTE_TARGETS + " quests at once";
+        }
+        // Check every target and build every copy before changing anything, so a refused paste changes nothing.
+        List<Quest> targets = new ArrayList<>();
+        Set<String> seenQuests = new HashSet<>();
+        Set<String> seenIds = new HashSet<>();
+        for (int i = 0; i < questIds.size(); i++) {
+            String questId = questIds.get(i).getAsString();
+            if (!(book.get(questId) instanceof Quest quest)) {
+                return "No such quest: " + questId;
+            }
+            if (!seenQuests.add(questId)) {
+                return "A quest is listed twice: " + questId;
+            }
+            String id = ids.get(i).getAsString();
+            if (!Ids.isValid(id) || book.isIdTaken(id) || !seenIds.add(id)) {
+                return "The pasted copies need free ids";
+            }
+            targets.add(quest);
+        }
+        List<Task> tasks = new ArrayList<>();
+        List<Reward> rewards = new ArrayList<>();
+        for (int i = 0; i < targets.size(); i++) {
+            JsonObject data = template.deepCopy();
+            data.addProperty("id", ids.get(i).getAsString());
+            if (kind == ObjectKind.TASK) {
+                tasks.add(TaskTypes.read(data, ctx));
+            } else {
+                rewards.add(RewardTypes.read(data, ctx));
+            }
+        }
+        for (int i = 0; i < targets.size(); i++) {
+            Quest quest = targets.get(i);
+            if (kind == ObjectKind.TASK) {
+                Task task = tasks.get(i);
+                task.quest = quest;
+                quest.tasks.add(task);
+            } else {
+                Reward reward = rewards.get(i);
+                reward.quest = quest;
+                quest.rewards.add(reward);
+            }
+        }
+        return null;
+    }
+
+    private static @Nullable String applyDeleteMany(QuestBook book, JsonObject op) {
+        if (!op.has("ids") || !op.get("ids").isJsonArray()) {
+            return "Nothing to delete";
+        }
+        List<QuestObject> found = new ArrayList<>();
+        for (JsonElement e : op.getAsJsonArray("ids")) {
+            QuestObject object = book.get(e.getAsString());
+            if (object == null) {
+                continue; // already deleted by someone else
+            }
+            boolean inQuest = (object instanceof Task t && t.quest != null) || (object instanceof Reward r && r.quest != null);
+            if (!inQuest) {
+                return "Only tasks and rewards of quests can be deleted together";
+            }
+            found.add(object);
+        }
+        for (QuestObject object : found) {
+            if (object instanceof Task task) {
+                task.quest.tasks.remove(task);
+            } else if (object instanceof Reward reward) {
+                reward.quest.rewards.remove(reward);
             }
         }
         return null;

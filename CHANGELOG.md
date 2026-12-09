@@ -1,5 +1,15 @@
 # Core RPG - Quests Engine — Changelog
 
+## Unreleased
+
+### New
+* **Add a task or reward to many quests at once.** In the quest panel, right-click a task or reward and choose
+  **Copy**. Then select quests on the map (shift-click, shift-drag or Ctrl+A), right-click, and choose **Paste task
+  into N quests** (or reward). Each quest gets its own copy with all the same settings, in one edit: if any quest
+  can't take it, nothing changes. Right after, **Undo last bulk paste** on the same menu removes those copies.
+  When some of the quests are already completed, the confirm screen warns that players who finished them may be able
+  to claim a pasted reward right away. Server and players need this version.
+
 ## 1.0.2
 
 ### New
