@@ -1,6 +1,6 @@
 # Core RPG - Quests Engine — Changelog
 
-## Unreleased
+## 1.1.0
 
 ### New
 * **Add a task or reward to many quests at once.** In the quest panel, right-click a task or reward and choose
